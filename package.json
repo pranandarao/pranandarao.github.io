@@ -9,6 +9,7 @@
     "astro": "astro"
   },
   "dependencies": {
+    "@fontsource/libre-caslon-display": "^5.3.0",
     "astro": "^5.16.11"
   }
 }

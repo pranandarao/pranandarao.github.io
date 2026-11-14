@@ -12,4 +12,13 @@
   --accent-color-secondary: var(--color-4);
   --text-color-light: var(--color-3);
   --text-color-dark: var(--color-5);
+
+  /* Type: Libre Caslon Display for names and headings, sans for body. It
+     only comes in one weight (400), so don't bold it. */
+  --font-display: "Libre Caslon Display", Georgia, "Times New Roman", serif;
+  --font-body: Helvetica, Arial, sans-serif;
+
+  /* Layout */
+  --content-width: 1200px;
+  --gutter: 16px;
 }

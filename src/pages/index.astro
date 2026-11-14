@@ -1,8 +1,686 @@
 ---
-import BaseLayout from '../layouts/BaseLayout.astro';
-import Timeline from '../components/Timeline.astro';
+// Hero: a plain white page. The name fades in at the centre, then a droplet
+// falls onto the "water" and ripples spread out, bending the name as they pass
+// through it before the surface goes calm again. Click anywhere to drop another.
+//
+// Drawn with WebGL so it works in every modern browser. The <h1> stays in the
+// page (transparent) for screen readers, search engines and text selection,
+// and is shown as plain text if WebGL is unavailable or reduced motion is on.
+import "../styles/global.css";
+import { homePath, siteName } from "../data/site";
+import DisplayFont from "../components/DisplayFont.astro";
+
+// Sends visitors on to the main page automatically once the ripples settle.
+// Except when they arrive with the Back/Forward buttons: then the intro
+// replays but stays, so Back doesn't bounce them straight forward again.
+const AUTO_REDIRECT = true;
+// Seconds after the first drop lands before redirecting (if enabled).
+const REDIRECT_AFTER_IMPACT = 2;
+
+// Intro timing, in seconds from page load. Shared by the CSS (plain-text
+// fallback) and the WebGL version so both play the same way.
+const NAME_FADE_DELAY = 1.0; // blank page before the name starts appearing
+const NAME_FADE_TIME = 1.4; // how long the name takes to fade in
+const PAUSE_BEFORE_DROP = 0.4; // beat between the name settling and the drop
+const DROP_START = NAME_FADE_DELAY + NAME_FADE_TIME + PAUSE_BEFORE_DROP;
 ---
 
-<BaseLayout pageTitle='Home'>
-	<Timeline />
-</BaseLayout>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content={`${siteName}'s personal website`} />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="prefetch" href={homePath} />
+    <DisplayFont />
+    {
+      AUTO_REDIRECT && (
+        <noscript>
+          <meta http-equiv="refresh" content={`6; url=${homePath}`} />
+        </noscript>
+      )
+    }
+    <title>{siteName}</title>
+  </head>
+  <body>
+    <main
+      class="hero"
+      data-target={homePath}
+      data-auto-redirect={String(AUTO_REDIRECT)}
+      data-redirect-after={REDIRECT_AFTER_IMPACT}
+      data-name-fade-delay={NAME_FADE_DELAY}
+      data-name-fade-time={NAME_FADE_TIME}
+      data-drop-start={DROP_START}
+      style={`--name-fade-delay: ${NAME_FADE_DELAY}s; --name-fade-time: ${NAME_FADE_TIME}s; --enter-delay: ${DROP_START}s;`}
+    >
+      <canvas class="hero__water" aria-hidden="true"></canvas>
+      <h1 class="hero__name">{siteName}</h1>
+      <a class="hero__enter" href={homePath}>Enter</a>
+    </main>
+
+    <script>
+      // ---------------------------------------------------------------
+      // Tuning knobs
+      // ---------------------------------------------------------------
+      const FALL_TIME = 0.7; // s the drop takes to reach the surface
+      const SETTLE_TIME = 8; // s after impact until a drop's ripples are gone
+      const MAX_DROPS = 8; // drops rippling at once; must match the shader
+      // Ripple shape, shared by the shader and the page transition.
+      const RIPPLE_SPEED = 210; // CSS px per second
+      const RIPPLE_SPREAD = 28; // starting width of the band of rings, px
+      const RIPPLE_SPREAD_GROWTH = 55; // how fast that band widens, px/s
+      const RIPPLE_WAVENUMBER = 0.08; // higher = tighter rings (0.08 ≈ 79px apart)
+      // Clicking Enter starts a small ripple at the link, opening /home.
+      const ENTER_RIPPLE_STRENGTH = 0.45;
+      // The opening into /home starts as a point and grows at exactly the
+      // ripple's speed, with a sharp edge, for this share of the way to the
+      // farthest corner, then speeds up to cover the rest in REVEAL_FINISH.
+      const REVEAL_STEADY = 0.3;
+      const REVEAL_FINISH = 0.35; // s
+      // Shape of the speed-up: 2 kicks in hardest right away, 3 eases in more
+      // gently. Anything above 2 still starts without a jolt.
+      // (Ripple speed is used for the steady part, so keep REVEAL_FINISH
+      // short enough that the rest can't be covered at ripple speed alone.)
+      const REVEAL_CURVE = 2.4;
+      const TEXT_COLOR = "#303036";
+
+      const hero = document.querySelector<HTMLElement>(".hero")!;
+      const canvas = hero.querySelector<HTMLCanvasElement>(".hero__water")!;
+      const nameEl = hero.querySelector<HTMLElement>(".hero__name")!;
+      const enterEl = hero.querySelector<HTMLElement>(".hero__enter")!;
+
+      // ---------------------------------------------------------------
+      // Leaving for /home
+      // ---------------------------------------------------------------
+      // /home is loaded quietly in a hidden frame under the water. To leave,
+      // a hole opens in the water, starting at a ripple's ring and growing
+      // until it fills the screen, so /home shows through while the ripples
+      // outside keep moving. Then we navigate to the real /home, which by
+      // then looks identical, so the switch is invisible.
+      // Without WebGL, or with reduced motion, it's a plain fade instead.
+      const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+      let rippleAt: ((x: number, y: number, strength: number) => void) | null = null;
+      let openHole:
+        | ((x: number, y: number, radius: number, speed: number, done: () => void) => void)
+        | null = null;
+      let nextPageReady: Promise<void> = Promise.resolve();
+      // Where and when (in now() seconds) the intro's drop hit the water.
+      let firstImpact: { x: number; y: number; t: number } | null = null;
+
+      let leaving = false;
+      // The opening grows from a point: at the intro drop's landing spot for
+      // the auto-redirect, or at the Enter link (with a small ripple of its
+      // own, starting at the same moment so its first ring leads the edge).
+      async function leave(x?: number, y?: number) {
+        if (leaving) return;
+        leaving = true;
+        const target = hero.dataset.target!;
+        // A normal navigation (not replace) keeps the hero in history, so the
+        // Back button returns here.
+        const go = () => location.assign(target);
+
+        if (reducedMotion || !openHole || !rippleAt) {
+          hero.classList.add("is-leaving");
+          setTimeout(go, reducedMotion ? 0 : 600);
+          return;
+        }
+
+        // Don't open onto a blank frame: give /home a moment to finish loading.
+        await Promise.race([nextPageReady, new Promise((r) => setTimeout(r, 1500))]);
+
+        const fromEnter = x !== undefined && y !== undefined;
+        if (!fromEnter) {
+          const box = nameEl.getBoundingClientRect();
+          x = firstImpact?.x ?? box.left + box.width / 2;
+          y = firstImpact?.y ?? box.top + box.height / 2;
+        }
+        if (fromEnter) rippleAt(x!, y!, ENTER_RIPPLE_STRENGTH);
+        hero.classList.add("is-opening");
+        openHole(x!, y!, 0, RIPPLE_SPEED, go);
+      }
+
+      // "Enter" leaves through a ripple from the link itself (plain clicks
+      // only; modified clicks still open new tabs/windows as usual).
+      hero.querySelector<HTMLAnchorElement>(".hero__enter")!.addEventListener("click", (event) => {
+        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+          return;
+        }
+        event.preventDefault();
+        const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+        leave(box.left + box.width / 2, box.top + box.height / 2);
+      });
+
+      // Did they get here with Back/Forward? Either the browser loaded the
+      // page as a history traversal, or it restored it from its cache (below),
+      // in which case we reload with a note saying so.
+      let cameBack = false;
+      try {
+        const navigation = performance.getEntriesByType("navigation")[0] as
+          | PerformanceNavigationTiming
+          | undefined;
+        cameBack =
+          navigation?.type === "back_forward" ||
+          sessionStorage.getItem("hero-came-back") === "1";
+        sessionStorage.removeItem("hero-came-back");
+      } catch {}
+      const autoRedirect = hero.dataset.autoRedirect === "true" && !cameBack;
+
+      // Back can restore this page from the browser's cache exactly as it was
+      // left (mid-ripple, mid-fade). Reload it instead so the intro plays fresh.
+      addEventListener("pageshow", (event) => {
+        if (!event.persisted) return;
+        try {
+          sessionStorage.setItem("hero-came-back", "1");
+        } catch {}
+        location.reload();
+      });
+      const redirectAfter = Number(hero.dataset.redirectAfter) * 1000;
+
+      // Intro timing (set in the page's frontmatter).
+      const nameFadeDelay = Number(hero.dataset.nameFadeDelay);
+      const nameFadeTime = Number(hero.dataset.nameFadeTime);
+      const dropStart = Number(hero.dataset.dropStart);
+
+      // ---------------------------------------------------------------
+      // Shaders
+      // ---------------------------------------------------------------
+      const vertexSource = `
+        attribute vec2 a_pos;
+        void main() { gl_Position = vec4(a_pos, 0.0, 1.0); }
+      `;
+
+      // Each drop is (x, y, impactTime, strength) in device pixels / seconds.
+      // Strength scales the ripple (1 for a normal drop). Before
+      // impact it's drawn falling towards the surface (seen from above: it
+      // shrinks and its shadow converges on it). After impact it emits a
+      // ring-shaped wave packet that travels outward, widens and fades.
+      //
+      // The slope of the water both shades the surface and bends (refracts)
+      // the name texture underneath it. The slope is worked out directly from
+      // each wave's formula rather than by sampling heights, and pixels a
+      // wave hasn't reached are skipped, which keeps it cheap.
+      const fragmentSource = `
+        precision highp float;
+
+        uniform sampler2D u_text;
+        uniform vec2 u_res;
+        uniform float u_time;
+        uniform float u_scale;
+        uniform float u_nameOpacity;
+        uniform vec4 u_drops[${MAX_DROPS}];
+        uniform int u_count;
+        // Opening into /home: centre (device px, GL coords), radius, and edge
+        // anti-aliasing width (device px). Radius < 0 means no hole.
+        uniform vec4 u_hole;
+
+        const float SPEED = ${RIPPLE_SPEED.toFixed(1)}; // ripple speed, CSS px per second
+        const float WAVENUMBER = ${RIPPLE_WAVENUMBER.toFixed(3)};  // higher = tighter rings (0.08 ≈ 79px apart)
+        const float AMPLITUDE = 3.3;    // wave height; keeps wide rings visible
+        const float SPREAD = ${RIPPLE_SPREAD.toFixed(1)};  // starting width of the band of rings, px
+        const float SPREAD_GROWTH = ${RIPPLE_SPREAD_GROWTH.toFixed(1)}; // how fast that band widens, px/s
+        const float DAMPING = 0.75;     // higher = ripples die faster
+        const float REFRACTION = 80.0;  // how much ripples bend the name
+        const float SHADING = 7.0;      // how visible ripples are on white
+        const float FALL = ${FALL_TIME.toFixed(3)};
+
+        const vec3 WATER = vec3(1.0);
+        const vec3 INK = vec3(0.188, 0.188, 0.212);
+
+        // Slope of the water surface (per CSS px) at device pixel p.
+        vec2 surfaceSlope(vec2 p) {
+          vec2 slope = vec2(0.0);
+          for (int i = 0; i < ${MAX_DROPS}; i++) {
+            if (i >= u_count) break;
+            vec4 s = u_drops[i];
+            float dt = u_time - s.z;
+            if (dt <= 0.0) continue;
+
+            float width = SPREAD + dt * SPREAD_GROWTH;
+            float amplitude = AMPLITUDE * s.w * exp(-dt * DAMPING);
+            if (amplitude < 0.002) continue;
+
+            vec2 toP = p - s.xy;
+            float rDevice = length(toP);
+            float r = rDevice / u_scale;
+            float x = r - dt * SPEED;
+            if (abs(x) > 3.5 * width) continue; // wave hasn't reached / has passed
+
+            // A spreading ring thins out roughly with 1/sqrt(distance).
+            amplitude /= sqrt(1.0 + r * 0.02);
+            float envelope = exp(-x * x / (2.0 * width * width));
+            // d/dr of  amplitude * envelope * sin(k x)
+            float k = WAVENUMBER;
+            float dhdr = amplitude * envelope * (k * cos(k * x) - x / (width * width) * sin(k * x));
+            slope += dhdr * toP / max(rDevice, 0.001);
+          }
+          return slope;
+        }
+
+        void main() {
+          vec2 p = gl_FragCoord.xy;
+          vec2 slope = surfaceSlope(p);
+
+          // Look at the name through the moving surface.
+          vec2 uv = (p - slope * REFRACTION * u_scale) / u_res;
+          float ink = texture2D(u_text, uv).a * u_nameOpacity;
+          vec3 color = mix(WATER, INK, ink);
+
+          // Light from the top-left: slopes facing away from it darken
+          // slightly, which is what makes the rings visible on white.
+          vec3 normal = normalize(vec3(-slope * SHADING, 1.0));
+          vec3 light = normalize(vec3(-0.4, 0.5, 1.0));
+          float shade = dot(normal, light) - light.z;
+          // Shadows lose a little more red than blue, so they read cool grey.
+          color += shade * vec3(0.62, 0.58, 0.54);
+
+          // Falling drops.
+          for (int i = 0; i < ${MAX_DROPS}; i++) {
+            if (i >= u_count) break;
+            vec4 d = u_drops[i];
+            float dt = u_time - d.z;
+            if (dt <= -FALL || dt > 0.0) continue;
+            float s = 1.0 + dt / FALL;               // 0 at release, 1 at impact
+            float radius = mix(16.0, 4.5, s * s) * u_scale;
+            float soft = mix(6.0, 0.8, s) * u_scale; // blurry while far away
+
+            // Shadow on the surface, converging on the impact point.
+            vec2 offset = (1.0 - s) * vec2(26.0, -26.0) * u_scale;
+            float sd = length(p - d.xy - offset);
+            float shadow = 0.16 * s * (1.0 - smoothstep(radius * 0.5, radius * 1.6, sd));
+            color = mix(color, INK, shadow);
+
+            // The drop: a small lens, darker at the rim, bright highlight.
+            float dd = length(p - d.xy);
+            float body = (1.0 - smoothstep(radius - soft, radius + soft, dd)) * smoothstep(0.0, 0.2, s);
+            vec3 dropColor = mix(vec3(0.82, 0.9, 0.95), vec3(0.42, 0.58, 0.7), smoothstep(0.0, radius, dd));
+            float glint = 1.0 - smoothstep(0.0, radius * 0.35, length(p - d.xy - vec2(-0.3, 0.3) * radius));
+            dropColor = mix(dropColor, vec3(1.0), glint * 0.9);
+            color = mix(color, dropColor, body);
+          }
+
+          // Inside the opening the water is transparent, showing /home below.
+          float water = u_hole.z < 0.0
+            ? 1.0
+            : smoothstep(u_hole.z - u_hole.w, u_hole.z, length(p - u_hole.xy));
+          gl_FragColor = vec4(color * water, water); // premultiplied alpha
+        }
+      `;
+
+      // ---------------------------------------------------------------
+      // Setup
+      // ---------------------------------------------------------------
+      function compile(gl: WebGLRenderingContext, type: number, source: string) {
+        const shader = gl.createShader(type)!;
+        gl.shaderSource(shader, source);
+        gl.compileShader(shader);
+        if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+          throw new Error(gl.getShaderInfoLog(shader) ?? "shader compile failed");
+        }
+        return shader;
+      }
+
+      function start() {
+        // alpha: the opening into /home makes parts of the canvas transparent.
+        const gl = canvas.getContext("webgl", { antialias: false, alpha: true, premultipliedAlpha: true });
+        if (!gl) return false;
+
+        const program = gl.createProgram()!;
+        gl.attachShader(program, compile(gl, gl.VERTEX_SHADER, vertexSource));
+        gl.attachShader(program, compile(gl, gl.FRAGMENT_SHADER, fragmentSource));
+        gl.linkProgram(program);
+        if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+          throw new Error(gl.getProgramInfoLog(program) ?? "program link failed");
+        }
+        gl.useProgram(program);
+
+        // One triangle pair covering the screen.
+        gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+        gl.bufferData(
+          gl.ARRAY_BUFFER,
+          new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]),
+          gl.STATIC_DRAW
+        );
+        const aPos = gl.getAttribLocation(program, "a_pos");
+        gl.enableVertexAttribArray(aPos);
+        gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+
+        const u = {
+          res: gl.getUniformLocation(program, "u_res"),
+          time: gl.getUniformLocation(program, "u_time"),
+          scale: gl.getUniformLocation(program, "u_scale"),
+          nameOpacity: gl.getUniformLocation(program, "u_nameOpacity"),
+          drops: gl.getUniformLocation(program, "u_drops"),
+          count: gl.getUniformLocation(program, "u_count"),
+          hole: gl.getUniformLocation(program, "u_hole"),
+        };
+
+        // The name is drawn into a 2D canvas and used as a texture.
+        const texture = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, texture);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+        const textCanvas = document.createElement("canvas");
+
+        let dpr = 1;
+
+        function resize() {
+          dpr = Math.min(window.devicePixelRatio || 1, 2);
+          const width = Math.round(canvas.clientWidth * dpr);
+          const height = Math.round(canvas.clientHeight * dpr);
+          canvas.width = textCanvas.width = width;
+          canvas.height = textCanvas.height = height;
+          gl!.viewport(0, 0, width, height);
+
+          // Draw the name where the (transparent) <h1> sits.
+          const style = getComputedStyle(nameEl);
+          const ctx = textCanvas.getContext("2d")!;
+          ctx.clearRect(0, 0, width, height);
+          ctx.font = `${style.fontWeight} ${parseFloat(style.fontSize) * dpr}px ${style.fontFamily}`;
+          ctx.fillStyle = TEXT_COLOR;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "alphabetic";
+          const metrics = ctx.measureText(nameEl.textContent ?? "");
+          const box = nameEl.getBoundingClientRect();
+          const centerY = (box.top + box.height / 2) * dpr;
+          const baseline =
+            centerY + (metrics.actualBoundingBoxAscent - metrics.actualBoundingBoxDescent) / 2;
+          ctx.fillText(nameEl.textContent ?? "", (box.left + box.width / 2) * dpr, baseline);
+
+          gl!.bindTexture(gl!.TEXTURE_2D, texture);
+          gl!.texImage2D(gl!.TEXTURE_2D, 0, gl!.RGBA, gl!.RGBA, gl!.UNSIGNED_BYTE, textCanvas);
+          requestFrame();
+        }
+
+        // Drops in CSS px from the top-left, with impact time in seconds.
+        const drops: { x: number; y: number; t: number; strength: number }[] = [];
+        // Seconds since the page loaded (not since WebGL started), so the
+        // intro stays on schedule even if the font took a moment to load.
+        const now = () => performance.now() / 1000;
+
+        // Starts falling at `startAt` (default: right now).
+        function addDrop(x: number, y: number, startAt = now(), strength = 1) {
+          drops.push({ x, y, t: startAt + FALL_TIME, strength });
+          if (drops.length > MAX_DROPS) drops.shift();
+          requestFrame();
+        }
+
+        // Matches the CSS fade's easing (ease-out cubic).
+        function nameOpacity(t: number) {
+          const progress = Math.min(Math.max((t - nameFadeDelay) / nameFadeTime, 0), 1);
+          return 1 - Math.pow(1 - progress, 3);
+        }
+
+        const dropData = new Float32Array(MAX_DROPS * 4);
+        let frame = 0;
+
+        // The opening into /home (CSS px, seconds). It starts at the ring's
+        // size and speed, then accelerates to cover the farthest corner.
+        let hole: {
+          x: number;
+          y: number;
+          r0: number;
+          v: number;
+          rMax: number;
+          start: number;
+          done: () => void;
+        } | null = null;
+
+        // Steady part: constant ripple speed for REVEAL_STEADY of the way.
+        // Then the radius grows by v·s + c·s^REVEAL_CURVE (s = time since the
+        // speed-up began), so speed carries on from the ripple's and builds
+        // up quickly, reaching the farthest corner REVEAL_FINISH later.
+        function holeTiming(h: NonNullable<typeof hole>) {
+          const total = h.rMax - h.r0;
+          const steady = total * REVEAL_STEADY;
+          const t1 = steady / h.v;
+          const t2 = REVEAL_FINISH;
+          const rest = total - steady;
+          const c = Math.max(rest - h.v * t2, 0) / Math.pow(t2, REVEAL_CURVE);
+          return { steady, t1, t2, c };
+        }
+
+        function holeRadius(t: number) {
+          if (!hole) return -1;
+          const { steady, t1, t2, c } = holeTiming(hole);
+          const tau = Math.max(t - hole.start, 0);
+          if (tau <= t1) return hole.r0 + hole.v * tau;
+          const s = Math.min(tau - t1, t2);
+          return Math.min(hole.r0 + steady + hole.v * s + c * Math.pow(s, REVEAL_CURVE), hole.rMax);
+        }
+
+        function draw() {
+          frame = 0;
+          const t = now();
+          const height = canvas.height;
+          drops.forEach((d, i) => {
+            dropData[i * 4] = d.x * dpr;
+            dropData[i * 4 + 1] = height - d.y * dpr; // GL's y points up
+            dropData[i * 4 + 2] = d.t;
+            dropData[i * 4 + 3] = d.strength;
+          });
+
+          gl!.uniform2f(u.res, canvas.width, canvas.height);
+          gl!.uniform1f(u.time, t);
+          gl!.uniform1f(u.scale, dpr);
+          gl!.uniform1f(u.nameOpacity, nameOpacity(t));
+          gl!.uniform4fv(u.drops, dropData);
+          gl!.uniform1i(u.count, drops.length);
+          const radius = holeRadius(t);
+          gl!.uniform4f(
+            u.hole,
+            hole ? hole.x * dpr : 0,
+            hole ? height - hole.y * dpr : 0,
+            radius < 0 ? -1 : radius * dpr,
+            1 // 1 device px of anti-aliasing: sharp, but not jagged
+          );
+          gl!.drawArrays(gl!.TRIANGLES, 0, 6);
+
+          // "Enter" sits on top of the canvas, so cut the same hole out of it.
+          if (hole && radius >= 0) {
+            const box = enterEl.getBoundingClientRect();
+            const mask = `radial-gradient(circle at ${hole.x - box.left}px ${hole.y - box.top}px, transparent ${radius}px, #000 ${radius + 0.5}px)`;
+            enterEl.style.maskImage = mask;
+            enterEl.style.webkitMaskImage = mask;
+          }
+
+          // Opening finished: hand over to the real page.
+          const opening = hole !== null && radius < hole.rMax;
+          if (hole && !opening) {
+            const done = hole.done;
+            hole.done = () => {};
+            done();
+          }
+
+          // Keep animating only while something is still moving.
+          const fading = nameOpacity(t) < 1;
+          if (fading || opening || drops.some((d) => t < d.t + SETTLE_TIME)) requestFrame();
+        }
+
+        function requestFrame() {
+          if (!frame) frame = requestAnimationFrame(draw);
+        }
+
+        new ResizeObserver(resize).observe(canvas);
+        resize();
+        hero.classList.add("is-rendered");
+
+        // A ripple that starts right now, with no droplet falling first.
+        rippleAt = (x, y, strength) => addDrop(x, y, now() - FALL_TIME, strength);
+
+        openHole = (x, y, radius, speed, done) => {
+          const rMax =
+            Math.hypot(
+              Math.max(x, canvas.clientWidth - x),
+              Math.max(y, canvas.clientHeight - y)
+            ) + 2;
+          hole = { x, y, r0: radius, v: speed, rMax, start: now(), done };
+          requestFrame();
+          // Safety net in case frames stop (e.g. the tab is in the background).
+          const { t1, t2 } = holeTiming(hole);
+          setTimeout(() => hole?.done(), (t1 + t2 + 0.5) * 1000);
+        };
+
+        // Load /home under the water now, so it's ready to show through.
+        const nextPage = document.createElement("iframe");
+        nextPage.className = "hero__next";
+        nextPage.src = hero.dataset.target!;
+        nextPage.title = "Next page";
+        nextPage.tabIndex = -1;
+        nextPage.setAttribute("aria-hidden", "true");
+        nextPageReady = new Promise((resolve) => {
+          nextPage.addEventListener("load", () => resolve(), { once: true });
+        });
+        hero.prepend(nextPage);
+
+        // Once the name has faded in, the first drop lands on its centre.
+        const box = nameEl.getBoundingClientRect();
+        const firstDropAt = Math.max(dropStart, now());
+        firstImpact = {
+          x: box.left + box.width / 2,
+          y: box.top + box.height / 2,
+          t: firstDropAt + FALL_TIME,
+        };
+        addDrop(firstImpact.x, firstImpact.y, firstDropAt);
+        if (autoRedirect) {
+          const impactIn = firstDropAt + FALL_TIME - now();
+          setTimeout(leave, impactIn * 1000 + redirectAfter);
+        }
+
+        // Click or tap anywhere (except the link) to drop another.
+        hero.addEventListener("pointerdown", (event) => {
+          if ((event.target as Element).closest("a")) return;
+          addDrop(event.clientX, event.clientY);
+        });
+
+        return true;
+      }
+
+      if (!reducedMotion) {
+        // Wait for the font so the name is drawn in Libre Caslon, not a fallback.
+        document.fonts.ready.then(() => {
+          try {
+            if (!start() && autoRedirect) setTimeout(leave, 3000);
+          } catch (error) {
+            console.error(error);
+            hero.classList.remove("is-rendered");
+          }
+        });
+      } else if (autoRedirect) {
+        setTimeout(leave, 3000);
+      }
+    </script>
+
+    <style>
+      .hero {
+        position: relative;
+        flex: 1;
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        padding: var(--gutter);
+        background: #fff;
+        overflow: hidden;
+        /* Clicking to drop droplets shouldn't highlight the name. */
+        user-select: none;
+        -webkit-user-select: none;
+        transition: opacity 0.6s ease;
+      }
+
+      .hero.is-leaving {
+        opacity: 0;
+      }
+
+      .hero__water {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        display: block;
+        /* The canvas only appears once WebGL is running. */
+        visibility: hidden;
+      }
+
+      .hero.is-rendered .hero__water {
+        visibility: visible;
+      }
+
+      /* /home, preloaded under the water; seen only through the opening.
+         :global because the frame is added by script, so Astro's scoped
+         styles wouldn't otherwise reach it. */
+      .hero :global(.hero__next) {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        border: 0;
+        background: var(--background-color);
+        visibility: hidden;
+        pointer-events: none;
+      }
+
+      .hero.is-opening :global(.hero__next) {
+        visibility: visible;
+      }
+
+      .hero__name {
+        position: relative;
+        margin: 0;
+        font-family: var(--font-display);
+        font-size: clamp(2.5rem, 9vw, 6rem);
+        font-weight: 400;
+        line-height: 1.1;
+        white-space: nowrap;
+        color: var(--color-2);
+        /* Plain-text version fades in on the same schedule as the canvas. */
+        opacity: 0;
+        animation: fade-in var(--name-fade-time) cubic-bezier(0.33, 1, 0.68, 1)
+          var(--name-fade-delay) forwards;
+      }
+
+      @keyframes fade-in {
+        to {
+          opacity: 1;
+        }
+      }
+
+      /* With WebGL running, the canvas draws the name; the real heading stays
+         in place (invisible) so it can still be read and selected. */
+      .hero.is-rendered .hero__name {
+        color: transparent;
+      }
+
+      .hero__enter {
+        position: absolute;
+        bottom: 6rem;
+        left: 50%;
+        transform: translateX(-50%);
+        color: rgb(48 48 54 / 0.45);
+        font-family: var(--font-body);
+        font-size: 0.75rem;
+        letter-spacing: 0.2em;
+        text-transform: uppercase;
+        text-decoration: none;
+        transition: color 0.2s;
+        /* Appears as the drop starts falling, so the page opens blank. */
+        opacity: 0;
+        animation: fade-in 0.8s ease var(--enter-delay) forwards;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .hero__name,
+        .hero__enter {
+          animation: none;
+          opacity: 1;
+        }
+      }
+
+      .hero__enter:hover,
+      .hero__enter:focus-visible {
+        color: var(--color-2);
+      }
+    </style>
+  </body>
+</html>

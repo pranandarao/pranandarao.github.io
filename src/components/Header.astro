@@ -1,9 +1,36 @@
 ---
-const { pageTitle } = Astro.props;
+import { homePath, siteName } from "../data/site";
 ---
 
-<div>
-  <a href='/'>Home</a>
-</div>
-<h1>{pageTitle}</h1>
+<header class="site-header">
+  <div class="site-header__inner">
+    <a class="site-header__name" href={homePath}>{siteName}</a>
+  </div>
+</header>
 
+<style>
+  .site-header {
+    background-color: var(--color-2);
+    color: var(--text-color-light);
+    position: sticky;
+    top: 0;
+    z-index: 10;
+  }
+
+  .site-header__inner {
+    max-width: var(--content-width);
+    margin: 0 auto;
+    padding: 0 var(--gutter);
+    min-height: 4rem;
+    display: flex;
+    align-items: center;
+  }
+
+  .site-header__name {
+    color: inherit;
+    font-family: var(--font-display);
+    font-weight: 400;
+    font-size: 1.5rem;
+    text-decoration: none;
+  }
+</style>

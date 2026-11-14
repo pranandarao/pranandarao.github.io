@@ -1,16 +1,17 @@
 ---
-import '../styles/timeline.css'
+interface Props {
+  side: "left" | "right";
+  date: string;
+  title?: string;
+}
 
-const {
-  direction,
-  title,
-} = Astro.props;
+const { side, date, title } = Astro.props;
 ---
 
-<div class={"container " + direction}>
-  <div class="content">
-    <h2>{title}</h2>
-    <slot />
+<li class={`timeline-entry timeline-entry--${side}`}>
+  <div class="timeline-entry__card">
+    <p class="timeline-entry__date">{date}</p>
+    {title && <h2 class="timeline-entry__title">{title}</h2>}
+    <p class="timeline-entry__body"><slot /></p>
   </div>
-</div>
-
+</li>
