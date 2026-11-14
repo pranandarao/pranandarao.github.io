@@ -1,36 +1,217 @@
 ---
-import { homePath, siteName } from "../data/site";
+import { menuLinks, siteName } from "../data/site";
+
+// Links with no href yet (the résumé) are shown but do nothing.
+const links = menuLinks.map((link) => ({
+  ...link,
+  pending: !link.href,
+  external: /^https?:/.test(link.href),
+}));
 ---
 
 <header class="site-header">
   <div class="site-header__inner">
-    <a class="site-header__name" href={homePath}>{siteName}</a>
+    <!-- Name + menu. Hovering (desktop), tapping or keyboard focus opens it. -->
+    <div class="site-menu">
+      <button
+        class="site-header__name"
+        type="button"
+        aria-expanded="false"
+        aria-controls="site-menu-list"
+      >
+        {siteName}
+      </button>
+      <ul id="site-menu-list" class="site-menu__list">
+        {
+          links.map(({ href, label, pending, external }) => (
+            <li>
+              {pending ? (
+                <a class="site-menu__link is-pending" aria-disabled="true" title="Coming soon">
+                  {label}
+                </a>
+              ) : (
+                <a
+                  class="site-menu__link"
+                  href={href}
+                  {...(external ? { target: "_blank", rel: "noopener noreferrer" } : {})}
+                >
+                  {label}
+                </a>
+              )}
+            </li>
+          ))
+        }
+      </ul>
+    </div>
   </div>
 </header>
 
+<script>
+  // Tap/click toggles the menu (phones have no hover); Escape or clicking
+  // elsewhere closes it. Hover and keyboard focus are handled in CSS.
+  const menu = document.querySelector<HTMLElement>(".site-menu")!;
+  const button = menu.querySelector<HTMLButtonElement>(".site-header__name")!;
+
+  const setOpen = (open: boolean) => {
+    menu.classList.toggle("is-open", open);
+    button.setAttribute("aria-expanded", String(open));
+  };
+
+  button.addEventListener("click", () => setOpen(!menu.classList.contains("is-open")));
+  document.addEventListener("click", (event) => {
+    if (!menu.contains(event.target as Node)) setOpen(false);
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && menu.classList.contains("is-open")) {
+      setOpen(false);
+      button.focus();
+    }
+  });
+  // Keep aria-expanded honest when hover opens it.
+  menu.addEventListener("mouseenter", () => button.setAttribute("aria-expanded", "true"));
+  menu.addEventListener("mouseleave", () => {
+    if (!menu.classList.contains("is-open")) button.setAttribute("aria-expanded", "false");
+  });
+</script>
+
 <style>
+  /* A paper-coloured bar with the name centred. Just below its bottom edge
+     is a short band where content scrolling up underneath gets blurred and
+     faded into the paper, more strongly the closer it is to the header. */
   .site-header {
-    background-color: var(--color-2);
-    color: var(--text-color-light);
+    --edge: 3rem; /* height of the blur-and-fade band */
+
     position: sticky;
     top: 0;
     z-index: 10;
+    background-color: var(--background-color);
+    color: var(--text-color-dark);
+  }
+
+  /* The band is two stacked layers: a light blur over its full height, and
+     a stronger one over the half nearest the header. Each fades out
+     downwards (mask), so the blur builds up gradually rather than starting
+     at a hard line. The lighter layer also tints towards the paper colour,
+     which does the fading. */
+  .site-header::before,
+  .site-header::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 100%;
+    pointer-events: none;
+  }
+
+  .site-header::after {
+    height: var(--edge);
+    background: linear-gradient(to bottom, var(--background-color), transparent);
+    backdrop-filter: blur(3px);
+    -webkit-backdrop-filter: blur(3px);
+    mask-image: linear-gradient(to bottom, #000, transparent);
+    -webkit-mask-image: linear-gradient(to bottom, #000, transparent);
+  }
+
+  .site-header::before {
+    height: calc(var(--edge) / 2);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    mask-image: linear-gradient(to bottom, #000, transparent);
+    -webkit-mask-image: linear-gradient(to bottom, #000, transparent);
   }
 
   .site-header__inner {
     max-width: var(--content-width);
     margin: 0 auto;
     padding: 0 var(--gutter);
-    min-height: 4rem;
+    min-height: var(--header-height);
     display: flex;
     align-items: center;
+    justify-content: center;
   }
 
   .site-header__name {
+    appearance: none;
+    background: none;
+    border: 0;
+    padding: 0.25rem 0.5rem;
     color: inherit;
     font-family: var(--font-display);
     font-weight: 400;
-    font-size: 1.5rem;
+    font-size: 1.75rem;
+    cursor: pointer;
+  }
+
+  /* ---- Menu ---- */
+
+  .site-menu {
+    position: relative;
+  }
+
+  .site-menu__list {
+    position: absolute;
+    top: 100%;
+    left: 50%;
+    z-index: 1; /* above the blur band */
+    min-width: 11rem;
+    margin: 0;
+    /* The top padding bridges the gap from the name, so the pointer can
+       move down into the menu without it closing. */
+    padding: 0.75rem 0 0.5rem;
+    list-style: none;
+    text-align: center;
+    background: var(--background-color);
+    border-bottom: 0.5px solid color-mix(in srgb, var(--text-color-dark) 25%, transparent);
+    /* Closed: invisible, slightly raised, and not clickable. */
+    opacity: 0;
+    visibility: hidden;
+    transform: translate(-50%, -0.35rem);
+    transition:
+      opacity 0.2s ease,
+      transform 0.2s ease,
+      visibility 0s linear 0.2s;
+  }
+
+  /* Open on hover, on keyboard focus (:focus-visible, so a mouse click on
+     the name doesn't hold it open afterwards), or when toggled by a tap. */
+  .site-menu:hover .site-menu__list,
+  .site-menu:has(:focus-visible) .site-menu__list,
+  .site-menu.is-open .site-menu__list {
+    opacity: 1;
+    visibility: visible;
+    transform: translate(-50%, 0);
+    transition:
+      opacity 0.2s ease,
+      transform 0.2s ease,
+      visibility 0s;
+  }
+
+  .site-menu__link {
+    display: block;
+    padding: 0.45rem 1.5rem;
+    color: inherit;
+    font-family: var(--font-body);
+    font-size: 0.75rem;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
     text-decoration: none;
+    text-underline-offset: 0.3em;
+  }
+
+  .site-menu__link:not(.is-pending):hover,
+  .site-menu__link:not(.is-pending):focus-visible {
+    text-decoration: underline;
+    text-decoration-thickness: 0.5px;
+  }
+
+  .site-menu__link.is-pending {
+    color: color-mix(in srgb, var(--text-color-dark) 40%, transparent);
+    cursor: default;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .site-menu__list {
+      transition: none !important;
+    }
   }
 </style>

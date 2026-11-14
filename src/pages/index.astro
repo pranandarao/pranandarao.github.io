@@ -8,7 +8,7 @@
 // and is shown as plain text if WebGL is unavailable or reduced motion is on.
 import "../styles/global.css";
 import { homePath, siteName } from "../data/site";
-import DisplayFont from "../components/DisplayFont.astro";
+import Fonts from "../components/Fonts.astro";
 
 // Sends visitors on to the main page automatically once the ripples settle.
 // Except when they arrive with the Back/Forward buttons: then the intro
@@ -32,7 +32,7 @@ const DROP_START = NAME_FADE_DELAY + NAME_FADE_TIME + PAUSE_BEFORE_DROP;
     <meta name="description" content={`${siteName}'s personal website`} />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="prefetch" href={homePath} />
-    <DisplayFont />
+    <Fonts />
     {
       AUTO_REDIRECT && (
         <noscript>
@@ -82,7 +82,22 @@ const DROP_START = NAME_FADE_DELAY + NAME_FADE_TIME + PAUSE_BEFORE_DROP;
       // (Ripple speed is used for the steady part, so keep REVEAL_FINISH
       // short enough that the rest can't be covered at ripple speed alone.)
       const REVEAL_CURVE = 2.4;
-      const TEXT_COLOR = "#303036";
+
+      // Page and ink colours come from the CSS tokens (constants.css), so the
+      // water always matches the rest of the site.
+      function cssColor(name: string, fallback: string) {
+        const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+        return value || fallback;
+      }
+      // "#rgb" / "#rrggbb" → [r, g, b] in 0–1, for the shader.
+      function hexToRgb(hex: string): [number, number, number] {
+        let h = hex.replace("#", "");
+        if (h.length === 3) h = [...h].map((c) => c + c).join("");
+        const n = parseInt(h, 16);
+        return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+      }
+      const PAPER = cssColor("--background-color", "#faf8f3");
+      const TEXT_COLOR = cssColor("--text-color-dark", "#2b2926");
 
       const hero = document.querySelector<HTMLElement>(".hero")!;
       const canvas = hero.querySelector<HTMLCanvasElement>(".hero__water")!;
@@ -207,6 +222,8 @@ const DROP_START = NAME_FADE_DELAY + NAME_FADE_TIME + PAUSE_BEFORE_DROP;
         uniform float u_time;
         uniform float u_scale;
         uniform float u_nameOpacity;
+        uniform vec3 u_water; // page colour
+        uniform vec3 u_ink;   // text colour
         uniform vec4 u_drops[${MAX_DROPS}];
         uniform int u_count;
         // Opening into /home: centre (device px, GL coords), radius, and edge
@@ -223,8 +240,6 @@ const DROP_START = NAME_FADE_DELAY + NAME_FADE_TIME + PAUSE_BEFORE_DROP;
         const float SHADING = 7.0;      // how visible ripples are on white
         const float FALL = ${FALL_TIME.toFixed(3)};
 
-        const vec3 WATER = vec3(1.0);
-        const vec3 INK = vec3(0.188, 0.188, 0.212);
 
         // Slope of the water surface (per CSS px) at device pixel p.
         vec2 surfaceSlope(vec2 p) {
@@ -263,7 +278,7 @@ const DROP_START = NAME_FADE_DELAY + NAME_FADE_TIME + PAUSE_BEFORE_DROP;
           // Look at the name through the moving surface.
           vec2 uv = (p - slope * REFRACTION * u_scale) / u_res;
           float ink = texture2D(u_text, uv).a * u_nameOpacity;
-          vec3 color = mix(WATER, INK, ink);
+          vec3 color = mix(u_water, u_ink, ink);
 
           // Light from the top-left: slopes facing away from it darken
           // slightly, which is what makes the rings visible on white.
@@ -271,7 +286,9 @@ const DROP_START = NAME_FADE_DELAY + NAME_FADE_TIME + PAUSE_BEFORE_DROP;
           vec3 light = normalize(vec3(-0.4, 0.5, 1.0));
           float shade = dot(normal, light) - light.z;
           // Shadows lose a little more red than blue, so they read cool grey.
-          color += shade * vec3(0.62, 0.58, 0.54);
+          // On an off-white page the lit side of each ring can brighten too,
+          // up to white; it's kept gentler than the shadowed side.
+          color += (shade > 0.0 ? shade * 0.5 : shade) * vec3(0.62, 0.58, 0.54);
 
           // Falling drops.
           for (int i = 0; i < ${MAX_DROPS}; i++) {
@@ -287,9 +304,11 @@ const DROP_START = NAME_FADE_DELAY + NAME_FADE_TIME + PAUSE_BEFORE_DROP;
             vec2 offset = (1.0 - s) * vec2(26.0, -26.0) * u_scale;
             float sd = length(p - d.xy - offset);
             float shadow = 0.16 * s * (1.0 - smoothstep(radius * 0.5, radius * 1.6, sd));
-            color = mix(color, INK, shadow);
+            color = mix(color, u_ink, shadow);
 
-            // The drop: a small lens, darker at the rim, bright highlight.
+            // The drop: a small lens of water, pale blue in the middle,
+            // deeper blue at the rim, with a bright highlight. (Blue is
+            // deliberate here: it's water, not a site accent colour.)
             float dd = length(p - d.xy);
             float body = (1.0 - smoothstep(radius - soft, radius + soft, dd)) * smoothstep(0.0, 0.2, s);
             vec3 dropColor = mix(vec3(0.82, 0.9, 0.95), vec3(0.42, 0.58, 0.7), smoothstep(0.0, radius, dd));
@@ -349,6 +368,8 @@ const DROP_START = NAME_FADE_DELAY + NAME_FADE_TIME + PAUSE_BEFORE_DROP;
           time: gl.getUniformLocation(program, "u_time"),
           scale: gl.getUniformLocation(program, "u_scale"),
           nameOpacity: gl.getUniformLocation(program, "u_nameOpacity"),
+          water: gl.getUniformLocation(program, "u_water"),
+          ink: gl.getUniformLocation(program, "u_ink"),
           drops: gl.getUniformLocation(program, "u_drops"),
           count: gl.getUniformLocation(program, "u_count"),
           hole: gl.getUniformLocation(program, "u_hole"),
@@ -466,6 +487,8 @@ const DROP_START = NAME_FADE_DELAY + NAME_FADE_TIME + PAUSE_BEFORE_DROP;
           gl!.uniform1f(u.time, t);
           gl!.uniform1f(u.scale, dpr);
           gl!.uniform1f(u.nameOpacity, nameOpacity(t));
+          gl!.uniform3fv(u.water, hexToRgb(PAPER));
+          gl!.uniform3fv(u.ink, hexToRgb(TEXT_COLOR));
           gl!.uniform4fv(u.drops, dropData);
           gl!.uniform1i(u.count, drops.length);
           const radius = holeRadius(t);
@@ -581,7 +604,7 @@ const DROP_START = NAME_FADE_DELAY + NAME_FADE_TIME + PAUSE_BEFORE_DROP;
         display: grid;
         place-items: center;
         padding: var(--gutter);
-        background: #fff;
+        background: var(--background-color);
         overflow: hidden;
         /* Clicking to drop droplets shouldn't highlight the name. */
         user-select: none;
@@ -633,7 +656,7 @@ const DROP_START = NAME_FADE_DELAY + NAME_FADE_TIME + PAUSE_BEFORE_DROP;
         font-weight: 400;
         line-height: 1.1;
         white-space: nowrap;
-        color: var(--color-2);
+        color: var(--text-color-dark);
         /* Plain-text version fades in on the same schedule as the canvas. */
         opacity: 0;
         animation: fade-in var(--name-fade-time) cubic-bezier(0.33, 1, 0.68, 1)
@@ -657,7 +680,7 @@ const DROP_START = NAME_FADE_DELAY + NAME_FADE_TIME + PAUSE_BEFORE_DROP;
         bottom: 6rem;
         left: 50%;
         transform: translateX(-50%);
-        color: rgb(48 48 54 / 0.45);
+        color: color-mix(in srgb, var(--text-color-dark) 45%, transparent);
         font-family: var(--font-body);
         font-size: 0.75rem;
         letter-spacing: 0.2em;
@@ -679,7 +702,7 @@ const DROP_START = NAME_FADE_DELAY + NAME_FADE_TIME + PAUSE_BEFORE_DROP;
 
       .hero__enter:hover,
       .hero__enter:focus-visible {
-        color: var(--color-2);
+        color: var(--text-color-dark);
       }
     </style>
   </body>

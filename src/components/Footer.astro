@@ -53,9 +53,11 @@ const year = new Date().getFullYear();
 
   a {
     color: inherit;
+    text-decoration-color: rgb(255 250 255 / 0.4);
+    transition: text-decoration-color 0.15s;
   }
 
   a:hover {
-    color: var(--accent-color-primary);
+    text-decoration-color: currentColor;
   }
 </style>

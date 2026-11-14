@@ -1,4 +1,4 @@
-/* Libre Caslon Display is loaded by components/DisplayFont.astro. */
+/* Fonts are loaded by components/Fonts.astro. */
 @import "./constants.css";
 
 *,
@@ -23,7 +23,8 @@ body {
 }
 
 a {
-  color: var(--accent-color-primary);
+  color: inherit;
+  text-underline-offset: 0.15em;
 }
 
 .page {
@@ -47,7 +48,7 @@ a {
   font-family: var(--font-display);
   font-weight: 400;
   font-size: 2.5rem;
-  color: var(--color-2);
+  color: var(--text-color-dark);
 }
 
 .visually-hidden {

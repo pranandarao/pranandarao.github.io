@@ -1,0 +1,43 @@
+---
+// Loads the site's fonts for both pages:
+// - Libre Caslon Display for names and headings (--font-display);
+// - Libre Caslon Text, its companion drawn for small sizes, for everything
+//   else (--font-body).
+// Set up so the hero → /home handoff doesn't flash a fallback font:
+// - the most-used files are preloaded, so the browser fetches them before
+//   they're needed (and /home finds them already cached from the hero);
+// - font-display: block, so text waits briefly for the real font instead of
+//   showing a fallback and then swapping.
+// Goes in <head>.
+import displayWoff2 from "@fontsource/libre-caslon-display/files/libre-caslon-display-latin-400-normal.woff2?url";
+import displayWoff from "@fontsource/libre-caslon-display/files/libre-caslon-display-latin-400-normal.woff?url";
+import textWoff2 from "@fontsource/libre-caslon-text/files/libre-caslon-text-latin-400-normal.woff2?url";
+import textWoff from "@fontsource/libre-caslon-text/files/libre-caslon-text-latin-400-normal.woff?url";
+import textItalicWoff2 from "@fontsource/libre-caslon-text/files/libre-caslon-text-latin-400-italic.woff2?url";
+import textItalicWoff from "@fontsource/libre-caslon-text/files/libre-caslon-text-latin-400-italic.woff?url";
+import textBoldWoff2 from "@fontsource/libre-caslon-text/files/libre-caslon-text-latin-700-normal.woff2?url";
+import textBoldWoff from "@fontsource/libre-caslon-text/files/libre-caslon-text-latin-700-normal.woff?url";
+
+const face = (family: string, style: string, weight: number, woff2: string, woff: string) => `
+@font-face {
+  font-family: "${family}";
+  font-style: ${style};
+  font-weight: ${weight};
+  font-display: block;
+  src: url(${woff2}) format("woff2"), url(${woff}) format("woff");
+}`;
+
+const fontFaces = [
+  face("Libre Caslon Display", "normal", 400, displayWoff2, displayWoff),
+  face("Libre Caslon Text", "normal", 400, textWoff2, textWoff),
+  face("Libre Caslon Text", "italic", 400, textItalicWoff2, textItalicWoff),
+  face("Libre Caslon Text", "normal", 700, textBoldWoff2, textBoldWoff),
+].join("\n");
+---
+
+<link rel="preload" href={displayWoff2} as="font" type="font/woff2" crossorigin />
+<link rel="preload" href={textWoff2} as="font" type="font/woff2" crossorigin />
+<!-- Bold is used for the timeline dates on /home; preloading it here means the
+     hero fetches it too, so /home has it cached before the handoff. -->
+<link rel="preload" href={textBoldWoff2} as="font" type="font/woff2" crossorigin />
+<style is:inline set:html={fontFaces}></style>

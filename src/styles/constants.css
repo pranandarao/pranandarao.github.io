@@ -1,24 +1,25 @@
 :root {
-  /* Color Palette: https://coolors.co/30bced-303036-fffaff-fc5130-050401 */
-  --color-1: #30bced;
+  /* Palette: neutrals only (charcoal, near-white, near-black). The old
+     blue (#30bced) and orange (#fc5130) accents are retired. */
   --color-2: #303036;
   --color-3: #fffaff;
-  --color-4: #fc5130;
   --color-5: #050401;
 
-  --background-color: var(--color-3);
+  --background-color: #faf8f3; /* warm paper; the hero's water uses it too */
   --background-color-timeline: var(--color-2);
-  --accent-color-primary: var(--color-1);
-  --accent-color-secondary: var(--color-4);
   --text-color-light: var(--color-3);
-  --text-color-dark: var(--color-5);
+  --text-color-light-muted: rgb(255 250 255 / 0.62);
+  --text-color-dark: #2b2926; /* warm near-black, like ink on paper */
 
-  /* Type: Libre Caslon Display for names and headings, sans for body. It
-     only comes in one weight (400), so don't bold it. */
+  /* Type: Libre Caslon throughout (see components/Fonts.astro).
+     Display for names and headings; it only comes in one weight (400), so
+     don't bold it. Text, drawn for small sizes, for everything else; it has
+     400, 400 italic and 700. */
   --font-display: "Libre Caslon Display", Georgia, "Times New Roman", serif;
-  --font-body: Helvetica, Arial, sans-serif;
+  --font-body: "Libre Caslon Text", Georgia, "Times New Roman", serif;
 
   /* Layout */
   --content-width: 1200px;
   --gutter: 16px;
+  --header-height: 4.5rem;
 }

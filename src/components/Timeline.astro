@@ -1,19 +1,11 @@
 ---
+// The timeline on /home, written in src/content/timeline.md.
+// rehype-timeline-entries.mjs splits it into one <section> per entry;
+// timeline.css lays those out.
 import "../styles/timeline.css";
-import TimelineEntry from "./TimelineEntry.astro";
-import { timeline } from "../data/timeline";
+import { Content } from "../content/timeline.md";
 ---
 
-<ol class="timeline">
-  {
-    timeline.map((item, index) => (
-      <TimelineEntry
-        side={index % 2 === 0 ? "left" : "right"}
-        date={item.date}
-        title={item.title}
-      >
-        {item.description}
-      </TimelineEntry>
-    ))
-  }
-</ol>
+<div class="timeline">
+  <Content />
+</div>

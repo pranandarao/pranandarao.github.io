@@ -10,3 +10,12 @@ export const socialLinks = [
     label: "LinkedIn",
   },
 ];
+
+/**
+ * Résumé link. Placeholder for now: once the new PDF is uploaded (e.g. to
+ * public/resume.pdf), set href to its path ("/resume.pdf").
+ */
+export const resumeLink = { href: "", label: "Resume" };
+
+/** Links in the menu under the name in the header. */
+export const menuLinks = [...socialLinks, resumeLink];
