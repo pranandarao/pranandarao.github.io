@@ -1,9 +1,23 @@
 ---
 import BaseLayout from "../layouts/BaseLayout.astro";
 import Timeline from "../components/Timeline.astro";
+import Contact from "../components/Contact.astro";
+import { Content as About } from "../content/about.md";
 ---
 
 <BaseLayout pageTitle="Home">
+  <section class="section" id="about" aria-labelledby="about-heading">
+    <h2 class="section__title" id="about-heading">About</h2>
+    <div class="prose">
+      <About />
+    </div>
+  </section>
+
+  <section class="section" id="contact" aria-labelledby="contact-heading">
+    <h2 class="section__title" id="contact-heading">Contact</h2>
+    <Contact />
+  </section>
+
   <section class="section" id="timeline" aria-labelledby="timeline-heading">
     <h2 class="section__title" id="timeline-heading">Timeline</h2>
     <Timeline />

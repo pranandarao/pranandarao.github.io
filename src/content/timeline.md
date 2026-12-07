@@ -9,13 +9,13 @@
 
 ## October 2025
 
-### Moved to the Heimdall team
+### SDE - Mobile Shopping Privacy & Security
 
 After a re-org I was moved to the Heimdall Team.
 
 ## December 2023
 
-### Joined the DROID team
+### SDE - DROID Analytics
 
 ## May 2023
 

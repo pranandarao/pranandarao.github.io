@@ -2,10 +2,137 @@
 // The timeline on /home, written in src/content/timeline.md.
 // rehype-timeline-entries.mjs splits it into one <section> per entry;
 // timeline.css lays those out.
+//
+// As you scroll, the rail fills with ink down to a reading line, each
+// marker ripples once as the line reaches it, and the entry being read
+// gets its date inked in. A sticky year index beside it shows (and jumps
+// to) the year you are in. Without JavaScript it is a plain, fully inked
+// timeline.
 import "../styles/timeline.css";
 import { Content } from "../content/timeline.md";
+import source from "../content/timeline.md?raw";
+
+// Years for the index, newest first, one per year: the last 4-digit number
+// on each `##` line (same rule as the rehype plugin).
+const years = [
+  ...new Set(
+    source
+      .split("\n")
+      .filter((line) => /^##\s/.test(line))
+      .map((line) => line.match(/\d{4}(?!.*\d{4})/)?.[0])
+      .filter(Boolean)
+  ),
+];
 ---
 
 <div class="timeline">
-  <Content />
+  <div class="timeline__entries">
+    <span class="timeline__fill" aria-hidden="true"></span>
+    <Content />
+  </div>
+
+  {
+    years.length > 1 && (
+      <nav class="timeline__index" aria-label="Timeline years">
+        <ol>
+          {years.map((year) => (
+            <li>
+              <a href={`#timeline-${year}`} data-year={year}>
+                {year}
+              </a>
+            </li>
+          ))}
+        </ol>
+      </nav>
+    )
+  }
 </div>
+
+<script>
+  // Where the "reading line" sits, as a fraction of the viewport height.
+  // A marker counts as reached once it scrolls above this line.
+  const READING_LINE = 0.4;
+
+  const timeline = document.querySelector<HTMLElement>(".timeline");
+  const list = timeline?.querySelector<HTMLElement>(".timeline__entries");
+  const entries = [...(list?.querySelectorAll<HTMLElement>(".tl-entry") ?? [])];
+
+  if (timeline && list && entries.length) {
+    const markers = entries.map((e) => e.querySelector<HTMLElement>(".tl-entry__marker"));
+    const indexLinks = [...timeline.querySelectorAll<HTMLAnchorElement>(".timeline__index a")];
+    let active: HTMLElement | null = null;
+    let queued = false;
+    let firstPass = true;
+
+    // A single ripple from a marker as the reading line reaches it. Not on
+    // the first pass, so entries already above the line on load stay still.
+    const ripple = (entry: HTMLElement) => {
+      if (firstPass) return;
+      entry.classList.remove("is-rippling");
+      void entry.offsetWidth; // restart the animation
+      entry.classList.add("is-rippling");
+    };
+    entries.forEach((entry) =>
+      entry.addEventListener("animationend", () => entry.classList.remove("is-rippling"))
+    );
+
+    timeline.classList.add("is-live");
+
+    const update = () => {
+      queued = false;
+      const line = innerHeight * READING_LINE;
+      const listTop = list.getBoundingClientRect().top;
+      const firstMarker = markers[0]?.getBoundingClientRect();
+      const lastMarker = markers[markers.length - 1]?.getBoundingClientRect();
+      if (!firstMarker || !lastMarker) return;
+
+      // Ink the rail from the first marker down to the reading line, and
+      // no further than the last marker.
+      const start = firstMarker.top + firstMarker.height / 2;
+      const end = lastMarker.top + lastMarker.height / 2;
+      const fillTo = Math.min(Math.max(line, start), end);
+      list.style.setProperty("--fill-top", `${start - listTop}px`);
+      list.style.setProperty("--fill-height", `${fillTo - start}px`);
+
+      // Reached entries keep their ink; the last one reached is the one
+      // being read. Before the first is reached, nothing is active. Once
+      // you have scrolled to the bottom, everything counts as reached, even
+      // markers that never crossed the line.
+      const atBottom = innerHeight + scrollY >= document.documentElement.scrollHeight - 2;
+      if (atBottom) list.style.setProperty("--fill-height", `${end - start}px`);
+
+      let current: HTMLElement | null = null;
+      entries.forEach((entry, i) => {
+        const marker = markers[i]!.getBoundingClientRect();
+        const reached = atBottom || marker.top + marker.height / 2 <= line;
+        if (reached && !entry.classList.contains("is-reached")) ripple(entry);
+        entry.classList.toggle("is-reached", reached);
+        if (reached) current = entry;
+      });
+
+      if (current !== active) {
+        active?.classList.remove("is-active");
+        current?.classList.add("is-active");
+        active = current;
+        const year = current?.dataset.year;
+        indexLinks.forEach((a) => {
+          if (a.dataset.year === year) a.setAttribute("aria-current", "true");
+          else a.removeAttribute("aria-current");
+        });
+      }
+      firstPass = false;
+    };
+
+    const queue = () => {
+      if (!queued) {
+        queued = true;
+        requestAnimationFrame(update);
+      }
+    };
+
+    addEventListener("scroll", queue, { passive: true });
+    addEventListener("resize", queue);
+    new ResizeObserver(queue).observe(list);
+    update();
+  }
+</script>

@@ -1,0 +1,14 @@
+---
+// Keeps beta builds out of search results.
+//
+// Builds on Cloudflare (where the beta is hosted) get a "noindex" tag by
+// default; the real site, built by GitHub Actions, does not. Set the build
+// variable NOINDEX to "true" or "false" to override this either way, e.g.
+// NOINDEX=false if the real site ever moves to Cloudflare.
+const flag = process.env.NOINDEX;
+// CF_PAGES is set by Cloudflare Pages builds, WORKERS_CI by Workers builds.
+const onCloudflare = process.env.CF_PAGES === "1" || process.env.WORKERS_CI === "1";
+const noindex = flag ? flag === "true" : onCloudflare;
+---
+
+{noindex && <meta name="robots" content="noindex, nofollow" />}

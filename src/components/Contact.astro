@@ -1,0 +1,80 @@
+---
+// The Contact section's list: a small-caps label and a link per row.
+// Rows without an href yet (email, résumé) show "Coming soon" and do nothing.
+import { contactLinks } from "../data/site";
+
+const rows = contactLinks.map((row) => ({
+  ...row,
+  pending: !row.href,
+  external: /^https?:/.test(row.href),
+}));
+---
+
+<dl class="contact">
+  {
+    rows.map(({ label, href, display, pending, external }) => (
+      <div class="contact__row">
+        <dt class="contact__label">{label}</dt>
+        <dd class="contact__value">
+          {pending ? (
+            <span class="contact__pending">Coming soon</span>
+          ) : (
+            <a
+              href={href}
+              {...(external ? { target: "_blank", rel: "noopener noreferrer" } : {})}
+            >
+              {display || label}
+            </a>
+          )}
+        </dd>
+      </div>
+    ))
+  }
+</dl>
+
+<style>
+  .contact {
+    --muted: color-mix(in srgb, var(--text-color-dark) 60%, var(--background-color));
+
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0.6rem 2rem;
+    margin: 0;
+    max-width: 65ch;
+  }
+
+  /* Each row's dt/dd join the parent grid, so labels line up. */
+  .contact__row {
+    display: contents;
+  }
+
+  .contact__label {
+    font-size: 0.75rem;
+    letter-spacing: 0.16em;
+    line-height: 1.9rem;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+
+  .contact__value {
+    margin: 0;
+    font-size: 1.125rem;
+    line-height: 1.9rem;
+  }
+
+  .contact__value a {
+    text-decoration-thickness: 0.5px;
+    text-decoration-color: color-mix(in srgb, var(--text-color-dark) 35%, transparent);
+    transition: text-decoration-color 0.15s;
+  }
+
+  .contact__value a:hover,
+  .contact__value a:focus-visible {
+    text-decoration-color: currentColor;
+  }
+
+  .contact__pending {
+    font-style: italic;
+    color: var(--muted);
+  }
+</style>

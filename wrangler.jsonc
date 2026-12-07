@@ -1,0 +1,11 @@
+// Cloudflare Workers config for the beta (pranandarao-github-io).
+// Cloudflare runs `npm run build`, then `npx wrangler deploy`, which serves
+// the built static site in dist/. There is no server code.
+// The real site is still built and hosted by GitHub Pages (deploy.yml).
+{
+  "name": "pranandarao-github-io",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./dist"
+  }
+}

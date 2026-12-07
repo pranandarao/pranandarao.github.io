@@ -43,6 +43,29 @@ a {
   margin-top: 4rem;
 }
 
+/* Running text from Markdown (e.g. About): comfortable reading width. */
+.prose {
+  max-width: 65ch;
+  font-size: 1.125rem;
+  line-height: 1.75;
+}
+
+.prose > :first-child {
+  margin-top: 0;
+}
+
+.prose > :last-child {
+  margin-bottom: 0;
+}
+
+.prose p {
+  margin: 0 0 1.1em;
+}
+
+.prose a {
+  text-decoration-thickness: 0.5px;
+}
+
 .section__title {
   margin: 0 0 2rem;
   font-family: var(--font-display);

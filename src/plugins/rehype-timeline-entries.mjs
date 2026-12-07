@@ -7,7 +7,8 @@
 //
 // becomes
 //
-//   <section class="tl-entry">
+//   <section class="tl-entry" data-year="2025" id="timeline-2025">
+//     <span class="tl-entry__marker"></span>
 //     <p class="tl-entry__date">October 2025</p>
 //     <div class="tl-entry__body"><h3>Title</h3><p>…</p></div>
 //   </section>
@@ -16,12 +17,15 @@
 // title is what sits under the page's "Timeline" heading.
 // Only applies to the timeline file; other Markdown is left alone.
 
-const element = (tagName, className, children = []) => ({
+const element = (tagName, className, children = [], properties = {}) => ({
   type: "element",
   tagName,
-  properties: { className: [className] },
+  properties: { className: [className], ...properties },
   children,
 });
+
+const textOf = (node) =>
+  node.type === "text" ? node.value : (node.children ?? []).map(textOf).join("");
 
 export default function rehypeTimelineEntries() {
   return (tree, file) => {
@@ -29,13 +33,32 @@ export default function rehypeTimelineEntries() {
     if (!/content[\\/]timeline\.md$/.test(path)) return;
 
     const children = [];
+    const seenYears = new Set();
     let body = null;
 
     for (const node of tree.children) {
       if (node.type === "element" && node.tagName === "h2") {
         body = element("div", "tl-entry__body");
+        // The year (the last 4-digit number in the date) drives the year
+        // index beside the timeline; the first entry of each year gets the
+        // id the index links to.
+        const year = textOf(node).match(/\d{4}(?!.*\d{4})/)?.[0];
+        const props = year ? { dataYear: year } : {};
+        if (year && !seenYears.has(year)) {
+          seenYears.add(year);
+          props.id = `timeline-${year}`;
+        }
         children.push(
-          element("section", "tl-entry", [element("p", "tl-entry__date", node.children), body])
+          element(
+            "section",
+            "tl-entry",
+            [
+              element("span", "tl-entry__marker", [], { ariaHidden: "true" }),
+              element("p", "tl-entry__date", node.children),
+              body,
+            ],
+            props
+          )
         );
       } else if (body) {
         body.children.push(node);

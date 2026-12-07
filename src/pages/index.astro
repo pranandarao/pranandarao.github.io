@@ -9,6 +9,7 @@
 import "../styles/global.css";
 import { homePath, siteName } from "../data/site";
 import Fonts from "../components/Fonts.astro";
+import Robots from "../components/Robots.astro";
 
 // Sends visitors on to the main page automatically once the ripples settle.
 // Except when they arrive with the Back/Forward buttons: then the intro
@@ -33,6 +34,7 @@ const DROP_START = NAME_FADE_DELAY + NAME_FADE_TIME + PAUSE_BEFORE_DROP;
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="prefetch" href={homePath} />
     <Fonts />
+    <Robots />
     {
       AUTO_REDIRECT && (
         <noscript>

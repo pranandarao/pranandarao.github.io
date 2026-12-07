@@ -3,3 +3,6 @@ node_modules
 
 # generated types
 .astro/
+
+# Cloudflare wrangler local state
+.wrangler/
